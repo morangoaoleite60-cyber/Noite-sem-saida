@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NOITE SEM SAÍDA — Protótipo</title>
+<style>
+:root{--bg:#080d14;--panel:#101b27;--cyan:#4de1e8;--red:#ff5268;--muted:#9fb2c2}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% 0,#18283a,#070b11 65%);color:#eaf5fb;font:15px system-ui,Segoe UI,sans-serif;min-height:100vh}
+main{max-width:1050px;margin:auto;padding:18px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(25px,5vw,42px);letter-spacing:2px;margin:4px 0;color:#dffaff;text-shadow:0 0 18px #36cdd455}
+.sub{color:var(--muted);margin:0 0 14px}.panel{background:#101b27dd;border:1px solid #294154;border-radius:14px;padding:14px;box-shadow:0 10px 30px #0005}
+button{background:#193348;color:#eafaff;border:1px solid #3c7186;padding:10px 13px;border-radius:9px;font-weight:700;cursor:pointer}button:hover{filter:brightness(1.2)}button.active{background:#12616a;border-color:var(--cyan)}button:disabled{opacity:.4;cursor:not-allowed}
+#setup{display:grid;grid-template-columns:1.2fr 1fr;gap:14px;margin:14px 0}#roles{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.role{flex:1;min-width:130px;text-align:left}.role small{display:block;color:#b8cbd6;font-weight:400;margin-top:4px}
+#gameWrap{display:none}.hud{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}.stat{padding:8px 12px;border-radius:9px;background:#0d1721;border:1px solid #294154}.stat b{color:var(--cyan)}#game{width:100%;height:auto;display:block;background:#101c1d;border:2px solid #35515b;border-radius:12px;touch-action:none}
+.help{color:#b7c8d4;font-size:13px;line-height:1.55}.bar{height:9px;background:#26333d;border-radius:8px;overflow:hidden;margin-top:6px}.bar span{display:block;height:100%;background:var(--cyan);width:0%}
+#message{font-weight:700;color:#ffe2a6;min-height:24px;margin:8px 0}.mobile{display:none;gap:7px;justify-content:center;flex-wrap:wrap;margin-top:10px}.mobile button{min-width:54px}
+@media(max-width:700px){#setup{grid-template-columns:1fr}.mobile{display:flex}.top{align-items:flex-start}}
+</style>
+</head>
+<body><main>
+<div class="top"><div><h1>NOITE SEM SAÍDA</h1><p class="sub">Protótipo de terror e sobrevivência assimétrico • versão 0.1</p></div><button id="resetTop" onclick="location.reload()">Reiniciar protótipo</button></div>
+<section id="lobby" class="panel">
+<h2>Lobby abandonado</h2><p>Escolha uma função. O objetivo da equipe é ativar 3 geradores e alcançar o portão antes que o Vigia capture todos.</p>
+<div id="roles">
+<button class="role active" data-role="Engenheiro">⚙️ Engenheiro<small>Constrói uma torreta temporária.</small></button>
+<button class="role" data-role="Bombardeiro">💣 Bombardeiro<small>Arremessa uma bomba de pulso que atordoa.</small></button>
+<button class="role" data-role="Atirador">🎯 Atirador<small>Disparo de pulso à distância.</small></button>
+<button class="role" data-role="Especialista">👤 Especialista<small>Arrancada veloz e camuflagem breve.</small></button>
+<button class="role" data-role="Suporte">✚ Suporte<small>Arremessa um pacote de cura coletável.</small></button>
+</div>
+<button id="start">Iniciar partida</button>
+<div class="help">Controles: WASD ou setas para mover • E para reparar/ativar • Espaço para habilidade • Clique/tap no mapa para direcionar habilidades. Jogo demonstrativo para um jogador; os aliados são simulados.</div>
+</section>
+<section id="gameWrap">
+<div class="hud">
+<div class="stat">Função: <b id="roleName">Engenheiro</b></div><div class="stat">Geradores: <b id="gens">0/3</b></div><div class="stat">Vida: <b id="hp">100</b></div><div class="stat">Aliados: <b id="allies">3</b></div><div class="stat">Habilidade: <b id="cool">Pronta</b></div>
+</div>
+<canvas id="game" width="900" height="540"></canvas>
+<div id="message">Encontre os geradores e mantenha distância do Vigia.</div>
+<div class="bar"><span id="progress"></span></div>
+<div class="mobile"><button data-key="w">▲</button><button data-key="a">◀</button><button data-key="s">▼</button><button data-key="d">▶</button><button id="mobileE">REPARAR</button><button id="mobileSpace">HABILIDADE</button></div>
+<p class="help">O Vigia persegue o jogador. Geradores exigem interação próxima e progresso contínuo. As habilidades têm recarga e efeitos diferentes. A torreta e os pulsos não causam violência gráfica: apenas afastam ou interrompem o inimigo.</p>
+</section>
+</main>
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+let role='Engenheiro',running=false,player,killer,gens,allies,projectiles,turrets,medkits,keys={},cooldown=0,progress=0,gate=false,ended=false,flash=0,last=0;
+const obstacles=[{x:155,y:110,w:95,h:65},{x:390,y:70,w:120,h:55},{x:660,y:135,w:90,h:80},{x:250,y:365,w:110,h:65},{x:570,y:370,w:130,h:55}];
+const genSpots=[{x:110,y:420},{x:450,y:265},{x:790,y:430}];
+document.querySelectorAll('.role').forEach(b=>b.onclick=()=>{document.querySelectorAll('.role').forEach(x=>x.classList.remove('active'));b.classList.add('active');role=b.dataset.role});
+document.getElementById('start').onclick=()=>start();
+document.getElementById('mobileE').onclick=interact;document.getElementById('mobileSpace').onclick=ability;
+document.querySelectorAll('[data-key]').forEach(b=>{let k=b.dataset.key;b.onpointerdown=e=>{e.preventDefault();keys[k]=true};['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false))});
+function start(){document.getElementById('lobby').style.display='none';document.getElementById('gameWrap').style.display='block';document.getElementById('roleName').textContent=role;player={x:70,y:70,r:13,hp:100,speed:2.35,inv:0,cloak:0};killer={x:820,y:70,r:17,speed:1.05,stun:0};gens=genSpots.map((p,i)=>({...p,done:false,amount:0,id:i}));allies=3;projectiles=[];turrets=[];medkits=[];cooldown=0;progress=0;gate=false;ended=false;running=true;requestAnimationFrame(loop)}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function nearObstacle(x,y,r=12){return obstacles.some(o=>x+r>o.x&&x-r<o.x+o.w&&y+r>o.y&&y-r<o.y+o.h)}
+function move(obj,dx,dy){let nx=Math.max(18,Math.min(882,obj.x+dx)),ny=Math.max(18,Math.min(522,obj.y+dy));if(!nearObstacle(nx,obj.y,obj.r))obj.x=nx;if(!nearObstacle(obj.x,ny,obj.r))obj.y=ny}
+function interact(){if(!running||ended)return;let g=gens.find(g=>!g.done&&dist(player,g)<42);if(g){g.amount=Math.min(100,g.amount+8);if(g.amount>=100){g.done=true;msg('Gerador ativado! '+gens.filter(x=>x.done).length+'/3.');if(gens.every(x=>x.done))gate=true}else msg('Reparando gerador...');return}
+let m=medkits.findIndex(m=>dist(player,m)<30);if(m>=0){player.hp=Math.min(100,player.hp+35);medkits.splice(m,1);msg('Pacote de cura coletado.');return}
+if(gate&&player.x>835&&player.y>450)finish(true)}
+function ability(){if(!running||ended||cooldown>0)return;cooldown=role==='Especialista'?330:460;
+if(role==='Engenheiro'){turrets.push({x:player.x+20,y:player.y,life:600});msg('Torreta montada. Ela dispara pulsos automaticamente.')}
+if(role==='Bombardeiro'){projectiles.push({x:player.x,y:player.y,tx:killer.x,ty:killer.y,type:'bomb',life:50});msg('Bomba de pulso lançada!')}
+if(role==='Atirador'){projectiles.push({x:player.x,y:player.y,tx:killer.x,ty:killer.y,type:'shot',life:35});msg('Disparo de pulso!')}
+if(role==='Especialista'){player.cloak=220;player.speed=4.2;msg('Camuflagem e arrancada ativadas.')}
+if(role==='Suporte'){medkits.push({x:player.x+28,y:player.y+8});msg('Pacote de cura lançado. Aproxime-se para coletar.')}
+}
+function msg(t){document.getElementById('message').textContent=t}
+function finish(win){ended=true;msg(win?'VITÓRIA! A equipe escapou da instalação.':'DERROTA! O Vigia alcançou a equipe.');}
+window.addEventListener('keydown',e=>{let k=e.key.toLowerCase();keys[k]=true;if(k==='e')interact();if(k===' ') {e.preventDefault();ability()}});
+window.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+canvas.addEventListener('pointerdown',e=>{let r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*900/r.width,y=(e.clientY-r.top)*540/r.height;if(role==='Bombardeiro'||role==='Atirador'){projectiles.push({x:player.x,y:player.y,tx:x,ty:y,type:role==='Bombardeiro'?'bomb':'shot',life:45});cooldown=role==='Bombardeiro'?460:460}});
+function update(){
+if(!running||ended)return;if(cooldown>0)cooldown--;if(player.inv>0)player.inv--;if(player.cloak>0){player.cloak--;if(!player.cloak)player.speed=2.35}
+let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0),len=Math.hypot(dx,dy)||1;move(player,dx/len*player.speed,dy/len*player.speed);
+if(dist(player,killer)<30&&killer.stun<=0&&player.inv<=0&&player.cloak<=0){player.hp-=0.5;player.inv=15;if(player.hp<=0)finish(false)}
+if(killer.stun>0)killer.stun--;else if(player.cloak<=0){let d=dist(player,killer);move(killer,(player.x-killer.x)/d*killer.speed,(player.y-killer.y)/d*killer.speed)}
+gens.forEach(g=>{if(!g.done&&dist(player,g)<40&&keys.e)g.amount=Math.min(100,g.amount+0.3)});
+projectiles.forEach(p=>{p.life--;let dx=p.tx-p.x,dy=p.ty-p.y,d=Math.hypot(dx,dy)||1;p.x+=dx/d*7;p.y+=dy/d*7;if(dist(p,killer)<24){killer.stun=p.type==='bomb'?150:85;p.life=0}});projectiles=projectiles.filter(p=>p.life>0);
+turrets.forEach(t=>{t.life--;if(t.life%35===0&&dist(t,killer)<260){killer.stun=Math.max(killer.stun,22)}});turrets=turrets.filter(t=>t.life>0);
+if(Math.random()<.0015&&allies>0)allies--;
+document.getElementById('gens').textContent=gens.filter(g=>g.done).length+'/3';document.getElementById('hp').textContent=Math.max(0,Math.ceil(player.hp));document.getElementById('allies').textContent=allies;document.getElementById('cool').textContent=cooldown?' '+Math.ceil(cooldown/60)+'s':'Pronta';document.getElementById('progress').style.width=(gens.find(g=>!g.done)?.amount||100)+'%';
+}
+function draw(){
+ctx.clearRect(0,0,900,540);ctx.fillStyle='#142522';ctx.fillRect(0,0,900,540);
+ctx.strokeStyle='#29423a';ctx.lineWidth=1;for(let x=0;x<900;x+=36){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,540);ctx.stroke()}for(let y=0;y<540;y+=36){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(900,y);ctx.stroke()}
+obstacles.forEach(o=>{ctx.fillStyle='#26343a';ctx.fillRect(o.x,o.y,o.w,o.h);ctx.strokeStyle='#52666b';ctx.strokeRect(o.x,o.y,o.w,o.h)});
+gens.forEach(g=>{ctx.fillStyle=g.done?'#45d5a2':'#d6a94d';ctx.fillRect(g.x-15,g.y-15,30,30);ctx.fillStyle='#071116';ctx.fillRect(g.x-9,g.y-5,18,10);ctx.fillStyle='#fff';ctx.font='12px sans-serif';ctx.fillText(g.done?'OK':Math.floor(g.amount)+'%',g.x-14,g.y-22)});
+if(gate){ctx.fillStyle='#4de1e8';ctx.fillRect(845,455,35,65);ctx.fillStyle='#071116';ctx.fillText('SAÍDA',838,445)}
+turrets.forEach(t=>{ctx.fillStyle='#53c9ff';ctx.beginPath();ctx.arc(t.x,t.y,12,0,7);ctx.fill();ctx.fillStyle='#163347';ctx.fillRect(t.x-4,t.y-18,8,16)});
+medkits.forEach(m=>{ctx.fillStyle='#f2f5f6';ctx.fillRect(m.x-9,m.y-9,18,18);ctx.fillStyle='#e34d65';ctx.fillRect(m.x-2,m.y-7,4,14);ctx.fillRect(m.x-7,m.y-2,14,4)});
+projectiles.forEach(p=>{ctx.fillStyle=p.type==='bomb'?'#ffd15c':'#7eeaff';ctx.beginPath();ctx.arc(p.x,p.y,p.type==='bomb'?7:4,0,7);ctx.fill()});
+ctx.fillStyle=killer.stun>0?'#8da7b5':'#d8465e';ctx.beginPath();ctx.arc(killer.x,killer.y,killer.r,0,7);ctx.fill();ctx.fillStyle='#fff';ctx.fillRect(killer.x-7,killer.y-4,4,4);ctx.fillRect(killer.x+3,killer.y-4,4,4);
+ctx.fillStyle=player.cloak>0?'#64dbe899':'#4de1e8';ctx.beginPath();ctx.arc(player.x,player.y,player.r,0,7);ctx.fill();ctx.fillStyle='#0b1a22';ctx.fillRect(player.x-5,player.y-3,10,5);
+ctx.fillStyle='#d7e8ec';ctx.font='13px sans-serif';ctx.fillText('VOCÊ',player.x-17,player.y-21);ctx.fillText('VIGIA',killer.x-18,killer.y-25);
+if(killer.stun>0){ctx.fillStyle='#fff0a8';ctx.font='bold 15px sans-serif';ctx.fillText('ATORDOADO',killer.x-45,killer.y-35)}
+}
+function loop(t){if(t-last>16){update();draw();last=t}if(running)requestAnimationFrame(loop)}
+</script></body></html>
